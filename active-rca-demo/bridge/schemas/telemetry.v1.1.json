@@ -9,7 +9,7 @@
   "properties": {
     "schema":    { "const": "pdm.telemetry.v1.1" },
     "device_id": { "type": "string", "pattern": "^[A-Z0-9-]{3,32}$" },
-    "src":       { "enum": ["S1", "S2", "S3"] },
+    "src":       { "enum": ["S1", "S2", "S3", "S4"] },
     "fw":        { "type": "string" },
     "seq":       { "type": "integer", "minimum": 1 },
     "ts":        { "type": "string" },

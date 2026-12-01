@@ -20,6 +20,11 @@ NOTES = {
     "S3": ["Vibration is in uncalibrated sensor units: use ratios only.",
            "No labelled fault library exists for this machine - reason from physics and trends.",
            "The 3V healthy baseline was learned from the first 2 minutes after commissioning (motor still cold)."],
+    "S4": ["This is the live motor on the bench, not a recording. Operating points are drive levels: D30, D55, D80.",
+           "Three-axis accelerometer at about 3 kHz on the motor can, so bhf is unavailable; a1x is measured at the speed the Hall sensor reports.",
+           "Shaft lines in this rig: 1x carries unbalance and grows roughly with speed squared; 5x is the commutator (five segments).",
+           "Can temperature follows the room and how long the motor has run: use it as a trend within this episode, not against the baseline.",
+           "Current is the supply current into the drive; the motor runs unloaded, so a rise in current at the same drive level means added mechanical load."],
 }
 
 

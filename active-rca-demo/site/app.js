@@ -26,6 +26,7 @@
     misalignment: "Misalignment", load_change: "Load change", sensor_mounting: "Sensor mounting", magnet_demagnetisation: "Magnet demagnetisation",
     stator_winding: "Stator winding fault", thermal_drift_wear: "Thermal drift / wear", bearing_or_brush_wear: "Bearing or brush wear",
     electrical_overload: "Electrical overload", cooling_failure: "Cooling failure",
+    mechanical_rub: "Mechanical rub / friction", looseness: "Mounting looseness",
   };
   const PART = {
     bearing_outer_race: "Drive-end bearing, outer race", bearing_inner_race: "Drive-end bearing, inner race",
@@ -33,7 +34,7 @@
     unbalance: "Rotor, unbalanced mass", magnet_demagnetisation: "Rotor magnets", stator_winding: "Stator winding",
     electrical_overload: "Stator winding, overload", thermal_drift_wear: "Frame, running hot", cooling_failure: "Fan and frame, cooling",
     sensor_mounting: "Accelerometer mount", misalignment: "Shaft and coupling", load_change: "Coupling, load side",
-    bearing_or_brush_wear: "Brushes and rear bearing",
+    bearing_or_brush_wear: "Brushes and rear bearing", mechanical_rub: "Shaft, rubbing contact", looseness: "Motor mount, loose",
   };
   const causeName = (c) => NAMES[c] || pretty(c);
   const sevClass = (s) => (s === "alarm" ? "alarm" : s === "info" ? "ok" : "watch");
@@ -252,11 +253,14 @@
     $("selCond").onchange = (e) => {
       if (e) touched = true;
       const cond = $("selCond").value;
+      // the live rig has no recordings: every drive level is available, and the condition is what the operator did by hand
+      const files = src.files || {};
+      const has = (k) => src.live || files[`${cond}_${k}`];
       $("selOp").innerHTML = Object.entries(src.ops).map(([k, v]) => {
-        const has = src.files[`${cond}_${k}`], scored = !healthy || src.files[`${healthy}_${k}`];
-        return `<option value="${k}" ${has ? "" : "disabled"}>${esc(v.desc)}${has ? (scored ? "" : " (no baseline - manual diagnose)") : " (no recording)"}</option>`;
+        const scored = src.live || !healthy || files[`${healthy}_${k}`];
+        return `<option value="${k}" ${has(k) ? "" : "disabled"}>${esc(v.desc)}${has(k) ? (scored ? "" : " (no baseline - manual diagnose)") : " (no recording)"}</option>`;
       }).join("");
-      $("selOp").value = src.files[`${cond}_${src.default_op}`] ? src.default_op : Object.keys(src.ops).find((k) => src.files[`${cond}_${k}`]);
+      $("selOp").value = has(src.default_op) ? src.default_op : Object.keys(src.ops).find(has);
     };
     $("selOp").onchange = () => (touched = true);
     $("selCond").onchange();

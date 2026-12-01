@@ -30,7 +30,10 @@ GATE_FEATS = {
 # S2 recordings contain single-sample glitches (kurtosis up to ~9000 in training files) and its
 # kurtosis shifts between recording sessions (healthy 500 rpm: 3.1 train vs 6.8 validation), so the
 # peak-driven statistics are kept as evidence but never used to raise the S2 gate.
-GATE_EXCLUDE = {"S2": {"kurt", "crest"}}
+GATE_EXCLUDE = {"S2": {"kurt", "crest"},
+                # S4 (live rig): the can temperature follows the room and how long the motor has run, and the
+                # 0-50 Hz band carries the 27 Hz shaft line at 30 % drive, which wanders - both stay evidence only
+                "S4": {"temp", "b0"}}
 
 # features shown to the reasoning layer (superset of the gate set)
 EVIDENCE_FEATS = ["rms", "peak", "crest", "kurt", "x_rms", "y_rms", "z_rms",

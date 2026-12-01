@@ -95,6 +95,27 @@ On this network the page's secure WebSocket to the public broker takes **10–20
 the broker delivers retained status (node, bridge, last diagnosis) about 10 s after that — the
 broker chip counts "connecting… N s" meanwhile. Open the dashboard a minute before you present.
 
+### d) Live rig — S4, the real 775 motor on the bench
+
+The ESP32 runs `firmware/s4rec` (sensors + motor driver, raw data over USB); `tools/live_node.py`
+cuts the stream into 2 s windows, computes the same 18 features and publishes them as source **S4**.
+
+```powershell
+cd firmware/s4rec; pio run -t upload; cd ../..
+python bridge/arca_bridge.py                 # as above
+python tools/live_node.py                    # 12 V on first; warms the motor 3 min at D55, then publishes
+```
+
+Drive levels D30 / D55 / D80 ≈ 1600 / 3160 / 4770 rpm. Faults are applied by hand with the motor
+stopped, then labelled on the dashboard's inject page (`/inject`, machine S4) so the diagnosis can be
+scored: **UB** = extra magnet stacked on the shaft magnet, **FR** = wooden stick pressed lightly on
+the shaft (30 % or 55 % only). Unbalance is silent at D30 and caught at D55/D80; friction is caught at
+D30/D55 from current up + speed down. Ctrl-C stops the motor; the board also stops it 3 s after the
+laptop goes quiet, and above 2.5 A.
+
+Re-record and rebuild the S4 model: `python tools/record_s4.py --help`, then
+`python training/build_s4.py`. Recordings stay in `recordings/` (not committed).
+
 ## 2. Demo script
 
 | # | Do | What happens |

@@ -33,3 +33,7 @@ config.local.h
 
 # npm dependencies (rebuilt from package-lock.json)
 node_modules/
+
+# Live-rig recordings and scratch runs (S4) stay local
+active-rca-demo/recordings/
+active-rca-demo/runs/s4_*/

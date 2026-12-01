@@ -47,8 +47,9 @@
       <li class="lvl3 src" data-src="S1"><span class="dot"></span>S1 · Paderborn PMSM</li>
       <li class="lvl3 src" data-src="S2"><span class="dot"></span>S2 · CubeMars PMSM</li>
       <li class="lvl3 src" data-src="S3"><span class="dot"></span>S3 · CARTIF DC motor</li>
+      <li class="lvl3 src" data-src="S4"><span class="dot"></span>S4 · Live 775 rig</li>
     </ul>
-    <p class="treehint">Machine and fault are selected on the node with the FAULT and SOURCE buttons.</p>
+    <p class="treehint">S1–S3 replay recorded machines, chosen with the node's buttons. S4 is the real motor on the bench: its faults are applied by hand.</p>
 
     <div class="pane-h">Injected condition <span class="sub">ground truth, hidden from the AI</span></div>
     <div class="truth" id="kvCond">—</div>
@@ -175,7 +176,7 @@
     <!-- ================= INJECT (fallback, ?inject) ================= -->
     <section class="view" data-view="inject" hidden>
       <article class="panel injectp">
-        <header><h2>Inject a condition</h2><span class="ph-meta">fallback when the hardware buttons are unavailable</span></header>
+        <header><h2>Inject a condition</h2><span class="ph-meta">replayed machines: picks the recording · live rig: labels what you did and sets the drive</span></header>
         <div class="form">
           <label>Machine<select id="selSrc"></select></label>
           <label>Condition<select id="selCond"></select></label>

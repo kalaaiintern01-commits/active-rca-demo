@@ -218,7 +218,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(ROOT / "bridge" / "config.json"))
     ap.add_argument("--data", default=str(ROOT / "site" / "data"))
-    ap.add_argument("--src", default="S1", choices=["S1", "S2", "S3"])
+    ap.add_argument("--src", default="S1", choices=sorted(MAN["sources"]))
     ap.add_argument("--cond")
     ap.add_argument("--op")
     ap.add_argument("--speed", type=float, default=1.0, help="replay speed (1 = real time, 2 s per window)")

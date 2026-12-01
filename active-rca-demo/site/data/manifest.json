@@ -334,6 +334,62 @@
      "op": "5V"
     }
    }
+  },
+  "S4": {
+   "name": "MOTOR-01 live rig (775 brushed DC motor)",
+   "motor": "775 brushed DC motor, 12 V, five-segment commutator, driven by a BTS7960; a small magnet on the shaft for the speed sensor",
+   "sensors": "ADXL345 three-axis accelerometer on the motor can (3 kHz), INA219 supply current, DS18B20 can temperature, Hall speed sensor",
+   "fs": 3049,
+   "pole_pairs": 1,
+   "channels": [
+    "ax",
+    "ay",
+    "az",
+    "cur"
+   ],
+   "vib_unit": "m/s2",
+   "conds": {
+    "OK": "healthy",
+    "UB": "unbalance: extra magnet stacked on the shaft magnet",
+    "FR": "friction: wooden stick pressed lightly on the shaft"
+   },
+   "truth": {
+    "OK": "healthy",
+    "UB": "unbalance",
+    "FR": "mechanical_rub"
+   },
+   "ops": {
+    "D30": {
+     "rpm": 1607,
+     "duty": 30,
+     "desc": "30 % drive (~1600 rpm)"
+    },
+    "D55": {
+     "rpm": 3164,
+     "duty": 55,
+     "desc": "55 % drive (~3160 rpm)"
+    },
+    "D80": {
+     "rpm": 4766,
+     "duty": 80,
+     "desc": "80 % drive (~4770 rpm)"
+    }
+   },
+   "default_op": "D55",
+   "healthy": "OK",
+   "causes": [
+    "healthy",
+    "unbalance",
+    "mechanical_rub",
+    "looseness",
+    "bearing_or_brush_wear",
+    "misalignment",
+    "electrical_overload",
+    "sensor_mounting",
+    "unknown"
+   ],
+   "live": true,
+   "files": {}
   }
  }
 }

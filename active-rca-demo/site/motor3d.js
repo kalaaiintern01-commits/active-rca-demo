@@ -26,6 +26,8 @@ const CAUSE = {
   misalignment: { parts: ["coupling", "shaft"], tilt: 0.03 },
   load_change: { parts: ["coupling"] },
   bearing_or_brush_wear: { parts: ["brushes", "ndOuter"] },
+  mechanical_rub: { parts: ["shaft", "coupling"] },
+  looseness: { parts: ["housing", "sensor"], rattle: true },
 };
 
 export function createMotor(host) {
@@ -299,7 +301,7 @@ export function createMotor(host) {
   const visSpeed = (rpm) => (Math.min(Math.max(rpm || 0, 0), 3000) / 1500) * 0.85 * TAU;
 
   function setMachine(src) {
-    const dc = src === "S3", pancake = src === "S2";
+    const dc = src === "S3" || src === "S4", pancake = src === "S2";
     magnets.visible = !dc;
     comm.visible = dc;
     brushes.visible = dc;
