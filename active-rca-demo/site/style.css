@@ -298,3 +298,7 @@ select { height: 32px; border: 1px solid var(--line2); border-radius: 3px; backg
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* diagnosis controls (replace the old inject form) */
+.diagctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 14px 0; }
+.diagctl .hint { flex: 1 1 220px; min-width: 0; }

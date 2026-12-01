@@ -14,12 +14,20 @@
  *   'A'  Aux (below), every 50 ms
  *   'T'  text
  * Commands (text lines):  run <duty 0-100>   stop   k (keep-alive: without one for 3 s the motor is stopped)
+ *                          st <BIG>|<detail>   status for the OLED (sent by tools/live_node.py)
+ *                          pub                 blink the green PUB LED (one telemetry window published)
+ *                          led t|a 0|1         blue TEST LED (AI test running) / red ALARM LED (fault diagnosed)
+ *
+ * OLED (SSD1306, I2C 0x3C, shares the bus with the INA219): drive level, speed, current, temperature, supply,
+ * and the status line from the laptop. LEDs light together for 1 s at power-on as a lamp test.
  */
 #include <Arduino.h>
 #include <Wire.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include "driver/spi_master.h"
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
 constexpr uint8_t PIN_SCK = 25, PIN_SDIO = 26, PIN_CS = 32;
 constexpr uint8_t PIN_HALL = 23, PIN_OW = 15, PIN_REN = 27, PIN_RPWM = 13;
@@ -131,7 +139,6 @@ static uint32_t lastKeepAlive = 0;
 static void motorApply() {
   if (dutyNow <= 0) { ledcWrite(0, 0); digitalWrite(PIN_REN, LOW); }
   else { digitalWrite(PIN_REN, HIGH); ledcWrite(0, dutyNow * 255 / 100); }
-  digitalWrite(LED_TEST, dutyNow > 0);
 }
 static void motorStop(const char *why) {
   dutyTarget = dutyNow = 0; motorApply();
@@ -147,6 +154,37 @@ struct Aux {
 };
 #pragma pack(pop)
 
+// ------------------------------------------------------------------ OLED + LEDs
+static Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+static bool oledOk = false;
+static char stBig[12] = "STARTING", stDetail[24] = "waiting for laptop";
+static bool ledTest = false, ledAlarm = false;
+static uint32_t pubBlinkUntil = 0;
+static uint32_t rpmShown = 0;
+
+static void drawOled(uint16_t busMv, int16_t curMa, int16_t tempC100, bool tempValid) {
+  if (!oledOk) return;
+  oled.clearDisplay();
+  oled.setTextColor(SSD1306_WHITE);
+  oled.setTextSize(1); oled.setCursor(0, 0);
+  oled.printf("MOTOR-01 S4  drive%3d%%", dutyNow);
+  oled.drawFastHLine(0, 10, 128, SSD1306_WHITE);
+  oled.setTextSize(2); oled.setCursor(0, 14); oled.print(stBig);
+  oled.setTextSize(1); oled.setCursor(0, 33); oled.print(stDetail);
+  oled.setCursor(0, 45); oled.printf("%5lu rpm  %5.3f A", (unsigned long)rpmShown, curMa / 1000.0f);
+  oled.setCursor(0, 56);
+  if (tempValid) oled.printf("%5.1f C   %5.2f V", tempC100 / 100.0f, busMv / 1000.0f);
+  else oled.printf("temp --    %5.2f V", busMv / 1000.0f);
+  oled.display();
+}
+
+static void leds(uint32_t now) {
+  bool pub = now < pubBlinkUntil;
+  digitalWrite(LED_PUB, pub); digitalWrite(LED_PUB2, pub);
+  digitalWrite(LED_TEST, ledTest);
+  digitalWrite(LED_ALARM, ledAlarm || tripped);
+}
+
 void setup() {
   Serial.setTxBufferSize(16384);
   Serial.begin(921600);
@@ -155,7 +193,7 @@ void setup() {
   ledcSetup(0, 20000, 8); ledcAttachPin(PIN_RPWM, 0); ledcWrite(0, 0);
   delay(100);
 
-  Wire.begin(21, 22); Wire.setClock(100000); Wire.setTimeOut(20);
+  Wire.begin(21, 22); Wire.setClock(400000); Wire.setTimeOut(20);   // 400 kHz: an OLED frame takes ~25 ms
   Wire.beginTransmission(0x40); inaOk = Wire.endTransmission() == 0;
   if (inaOk) {   // reset first: the chip keeps any earlier configuration until it loses power
     Wire.beginTransmission(0x40); Wire.write(0x00); Wire.write(0x80); Wire.write(0x00); Wire.endTransmission();
@@ -164,13 +202,22 @@ void setup() {
     // The motor is switched at 20 kHz, so a single 0.5 ms sample lands on a random point of the current ripple.
     Wire.beginTransmission(0x40); Wire.write(0x00); Wire.write(0x39); Wire.write(0xEF); Wire.endTransmission();
   }
+  oledOk = oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  for (uint8_t p : {LED_PUB, LED_PUB2, LED_TEST, LED_ALARM}) digitalWrite(p, HIGH);   // lamp test
+  if (oledOk) {
+    oled.clearDisplay(); oled.setTextColor(SSD1306_WHITE); oled.setTextSize(2); oled.setCursor(0, 8); oled.print("MOTOR-01");
+    oled.setTextSize(1); oled.setCursor(0, 32); oled.print("live rig S4"); oled.setCursor(0, 44); oled.print("lamp test: 3 LEDs on");
+    oled.display();
+  }
+  delay(1000);
+  for (uint8_t p : {LED_PUB, LED_PUB2, LED_TEST, LED_ALARM}) digitalWrite(p, LOW);
   ds.begin(); ds.setWaitForConversion(false); ds.requestTemperatures();
   pinMode(PIN_HALL, INPUT);
   hallWasHigh = digitalRead(PIN_HALL); hallHighSince = micros();
   attachInterrupt(digitalPinToInterrupt(PIN_HALL), onHall, CHANGE);
 
   bool ok = adxlBegin();
-  say("S4 recorder: adxl %s, ina219 %s, ds18b20 %u", ok ? "ok" : "MISSING", inaOk ? "ok" : "MISSING", ds.getDeviceCount());
+  say("S4 recorder: adxl %s, ina219 %s, ds18b20 %u, oled %s", ok ? "ok" : "MISSING", inaOk ? "ok" : "MISSING", ds.getDeviceCount(), oledOk ? "ok" : "MISSING");
   if (ok) xTaskCreatePinnedToCore(drainTask, "adxl", 4096, nullptr, 5, nullptr, 0);
   lastKeepAlive = millis();
 }
@@ -203,6 +250,16 @@ void loop() {
         say("ina219 config 0x%04X%s  shunt raw %d (%.2f mV)%s  bus raw 0x%04X%s", (uint16_t)c0, o0 ? "" : "?", c1, c1 * 0.01f, o1 ? "" : "?", (uint16_t)c2, o2 ? "" : "?");
       }
       else if (cmd == "stop") { lastKeepAlive = now; motorStop("stop command"); }
+      else if (cmd == "pub") pubBlinkUntil = now + 150;
+      else if (cmd.startsWith("led ") && cmd.length() >= 7) {
+        bool on = cmd[6] == '1';
+        if (cmd[4] == 't') ledTest = on; else if (cmd[4] == 'a') ledAlarm = on;
+      }
+      else if (cmd.startsWith("st ")) {
+        int bar = cmd.indexOf('|');
+        String big = bar > 0 ? cmd.substring(3, bar) : cmd.substring(3), det = bar > 0 ? cmd.substring(bar + 1) : "";
+        strlcpy(stBig, big.c_str(), sizeof stBig); strlcpy(stDetail, det.c_str(), sizeof stDetail);
+      }
       else if (cmd.startsWith("run")) {
         lastKeepAlive = now;
         int d = constrain(atoi(cmd.c_str() + 3), 0, 100);
@@ -212,7 +269,7 @@ void loop() {
         else { dutyTarget = d; timedOut = false; say("duty target %d %%", d); }
       }
       cmd = "";
-    } else if (cmd.length() < 24) cmd += c;
+    } else if (cmd.length() < 64) cmd += c;
   }
 
   if (now - tRamp >= 30) {                              // soft start and stop: about 3 s from 0 to 100 %
@@ -240,6 +297,13 @@ void loop() {
     a.flags = (dutyNow > 0) | (tripped << 1) | (timedOut << 2) | (tempValid << 3);
     a.fifo_overruns = fifoOverruns; a.ring_dropped = ringDropped; a.hall_rejected = hallRejected;
     sendPacket('A', (const uint8_t *)&a, sizeof a);
-    digitalWrite(LED_PUB, (now / 500) & 1); digitalWrite(LED_PUB2, (now / 500) & 1);
+  }
+  leds(now);
+  static uint32_t tOled = 0, hallAtOled = 0;
+  if (now - tOled >= 500) {
+    uint32_t h; noInterrupts(); h = hallCount; interrupts();
+    rpmShown = tOled ? (h - hallAtOled) * 60000UL / (now - tOled) : 0;
+    hallAtOled = h; tOled = now;
+    drawOled(busMv, curMa, tempC100, tempValid);
   }
 }

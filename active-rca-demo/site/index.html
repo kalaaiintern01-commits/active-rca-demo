@@ -49,9 +49,9 @@
       <li class="lvl3 src" data-src="S3"><span class="dot"></span>S3 · CARTIF DC motor</li>
       <li class="lvl3 src" data-src="S4"><span class="dot"></span>S4 · Live 775 rig</li>
     </ul>
-    <p class="treehint">S1–S3 replay recorded machines, chosen with the node's buttons. S4 is the real motor on the bench: its faults are applied by hand.</p>
+    <p class="treehint">S1–S3 replay recorded machines, chosen with the node's buttons. S4 is the real motor on the bench: its faults are applied by hand, and only the AI names them.</p>
 
-    <div class="pane-h">Injected condition <span class="sub">ground truth, hidden from the AI</span></div>
+    <div class="pane-h">Ground truth <span class="sub">recordings only, hidden from the AI</span></div>
     <div class="truth" id="kvCond">—</div>
 
     <div class="pane-h">Node</div>
@@ -72,7 +72,6 @@
       <button role="tab" class="tab" data-tab="overview" aria-selected="true">Overview</button>
       <button role="tab" class="tab" data-tab="signals" aria-selected="false">Signals</button>
       <button role="tab" class="tab" data-tab="events" aria-selected="false">Events &amp; AI reasoning <span class="count" id="evCount" hidden>0</span></button>
-      <button role="tab" class="tab" data-tab="inject" aria-selected="false" id="injectTab" hidden>Inject (fallback)</button>
       <div class="statebar"><span class="state" id="statePill">WAITING</span><span class="op" id="topOp">—</span></div>
     </div>
 
@@ -120,6 +119,11 @@
 
         <article class="panel diag">
           <header><h2>Diagnosis</h2><span class="ph-meta" id="diagMeta">—</span></header>
+          <div class="diagctl">
+            <button class="btn primary" id="btnDiagnose" title="Start a diagnosis now, even if the gate has not fired">Diagnose now</button>
+            <button class="btn" id="btnReset" title="Clear the result; on the live rig this also starts the motor again">Reset / restart motor</button>
+            <p class="hint" id="cmdHint">The live motor stops by itself when a diagnosis is complete.</p>
+          </div>
           <div class="verdict" id="verdict"><p class="idle">No diagnosis. The machine is being monitored.</p></div>
           <div class="testbar" id="testBar" hidden></div>
           <h3 class="sub-h">Root-cause ranking</h3>
@@ -173,24 +177,6 @@
       </article>
     </section>
 
-    <!-- ================= INJECT (fallback, ?inject) ================= -->
-    <section class="view" data-view="inject" hidden>
-      <article class="panel injectp">
-        <header><h2>Inject a condition</h2><span class="ph-meta">replayed machines: picks the recording · live rig: labels what you did and sets the drive</span></header>
-        <div class="form">
-          <label>Machine<select id="selSrc"></select></label>
-          <label>Condition<select id="selCond"></select></label>
-          <label>Operating point<select id="selOp"></select></label>
-          <p class="machine" id="machineDesc"></p>
-          <div class="btns">
-            <button class="btn primary" id="btnDeploy">Deploy to node</button>
-            <button class="btn" id="btnDiagnose" title="Start a diagnosis now, even if the gate has not fired">Diagnose now</button>
-            <button class="btn" id="btnReset">Reset episode</button>
-          </div>
-          <p class="hint" id="cmdHint">Commands reach the node on its next 2 s window.</p>
-        </div>
-      </article>
-    </section>
   </main>
 </div>
 

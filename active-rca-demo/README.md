@@ -85,11 +85,12 @@ Run only one node at a time; they share topics.
 
 ### c) Dashboard
 
-Open the live dashboard. Chips show broker, node and bridge. Left: inject a condition (machine,
-fault, operating point), *Diagnose now*, *Reset episode*. Centre: vibration RMS with the healthy band
+Open the live dashboard. Chips show broker, node and bridge. Centre: vibration RMS with the healthy band
 for the current operating point, the high-frequency band, temperature or per-axis RMS, and the gate's
-z-scores. Right: current diagnosis and Claude's reasoning log with cited evidence and ordered tests.
-The injected label is shown as ground truth but never reaches the LLM.
+z-scores. Right: current diagnosis with *Diagnose now* and *Reset / restart motor*, and Claude's
+reasoning log with cited evidence and ordered tests. There is no manual injection on the dashboard:
+replayed machines (S1–S3) are switched with the node's FAULT / SOURCE buttons, and their recording's
+label is shown as ground truth (never sent to the LLM); the live motor (S4) has no label.
 
 On this network the page's secure WebSocket to the public broker takes **10–20 s to open**, and
 the broker delivers retained status (node, bridge, last diagnosis) about 10 s after that — the
@@ -107,11 +108,15 @@ python tools/live_node.py                    # 12 V on first; warms the motor 3 
 ```
 
 Drive levels D30 / D55 / D80 ≈ 1600 / 3160 / 4770 rpm. Faults are applied by hand with the motor
-stopped, then labelled on the dashboard's inject page (`/inject`, machine S4) so the diagnosis can be
-scored: **UB** = extra magnet stacked on the shaft magnet, **FR** = wooden stick pressed lightly on
-the shaft (30 % or 55 % only). Unbalance is silent at D30 and caught at D55/D80; friction is caught at
-D30/D55 from current up + speed down. Ctrl-C stops the motor; the board also stops it 3 s after the
-laptop goes quiet, and above 2.5 A.
+stopped and are **not** told to the system - the AI has to name them: an extra magnet stacked on the
+shaft magnet (unbalance: silent at D30, caught at D55/D80) or a wooden stick pressed lightly on the
+shaft (friction, D30/D55 only: current up, speed down). **The motor stops by itself when a diagnosis is
+final**; the dashboard's *Reset / restart motor* starts it again after a 20 s warm-up. Ctrl-C also
+stops it; the board stops it 3 s after the laptop goes quiet, and above 2.5 A.
+
+On the board: the OLED shows drive, speed, current, temperature, supply and the system state (WARM UP,
+MONITOR, DIAGNOSE, AI TEST, STOPPED + diagnosis); green LED = a window published, blue = AI test
+running, red = a fault diagnosed. All three light for 1 s at power-on.
 
 Re-record and rebuild the S4 model: `python tools/record_s4.py --help`, then
 `python training/build_s4.py`. Recordings stay in `recordings/` (not committed).

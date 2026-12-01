@@ -11,7 +11,6 @@
   };
   const ROOT = `pccoe/arca/${CFG.site}/${CFG.device}`;
   const REPLAY = qs.has("replay");
-  const INJECT = qs.has("inject") || location.hash === "#inject";
   const MAXPTS = 150;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -51,14 +50,13 @@
   let scn = null, curSrc = null, curOp = null, gateState = null, markNext = null, lastEp = null, nodeSeen = 0, lastTel = null;
   const testPhase = new Map();
 
-  // ------------------------------------------------------------------ tabs (+ ?inject fallback)
+  // ------------------------------------------------------------------ tabs
   function showTab(name) {
     document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
     document.querySelectorAll(".view").forEach((v) => (v.hidden = v.dataset.view !== name));
     if (name !== "inject") requestAnimationFrame(() => charts.forEach((c) => { c.resize(); c.update("none"); }));
   }
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => showTab(t.dataset.tab)));
-  if (INJECT) { $("injectTab").hidden = false; showTab("inject"); }
 
   // ------------------------------------------------------------------ 3D motor
   let motor = null;
@@ -234,45 +232,10 @@
   function markAt(seq, mark) { for (const c of lines) { const k = c.data.labels.indexOf(seq); if (k >= 0) c.$meta[k] = { ...(c.$meta[k] || {}), mark }; c.update("none"); } }
 
   // ------------------------------------------------------------------ manifest + the fallback inject form
-  fetch("data/manifest.json").then((r) => r.json()).then((m) => { MAN = m; fillSrc(); }).catch(() => hint("data/manifest.json could not be loaded.", "err"));
+  fetch("data/manifest.json").then((r) => r.json()).then((m) => { MAN = m; }).catch(() => hint("data/manifest.json could not be loaded.", "err"));
   const srcInfo = (src) => MAN?.sources?.[src];
   const opDesc = (src, op) => srcInfo(src)?.ops?.[op]?.desc || op;
   const rpmOf = (src, op) => srcInfo(src)?.ops?.[op]?.rpm;
-  let touched = false, synced = false;
-  function fillSrc() {
-    const s = $("selSrc");
-    s.innerHTML = Object.entries(MAN.sources).map(([k, v]) => `<option value="${k}">${k} · ${esc(v.name)}</option>`).join("");
-    s.onchange = () => { touched = true; fillCondOp(); };
-    fillCondOp();
-  }
-  function fillCondOp() {
-    const src = MAN.sources[$("selSrc").value];
-    $("machineDesc").textContent = `${src.motor}. Sensors: ${src.sensors}.`;
-    $("selCond").innerHTML = Object.entries(src.conds).map(([k, v]) => `<option value="${k}">${k} · ${esc(v)}</option>`).join("");
-    const healthy = Object.keys(src.truth || {}).find((c) => src.truth[c] === "healthy");
-    $("selCond").onchange = (e) => {
-      if (e) touched = true;
-      const cond = $("selCond").value;
-      // the live rig has no recordings: every drive level is available, and the condition is what the operator did by hand
-      const files = src.files || {};
-      const has = (k) => src.live || files[`${cond}_${k}`];
-      $("selOp").innerHTML = Object.entries(src.ops).map(([k, v]) => {
-        const scored = src.live || !healthy || files[`${healthy}_${k}`];
-        return `<option value="${k}" ${has(k) ? "" : "disabled"}>${esc(v.desc)}${has(k) ? (scored ? "" : " (no baseline - manual diagnose)") : " (no recording)"}</option>`;
-      }).join("");
-      $("selOp").value = has(src.default_op) ? src.default_op : Object.keys(src.ops).find(has);
-    };
-    $("selOp").onchange = () => (touched = true);
-    $("selCond").onchange();
-  }
-  // the form follows whatever the node is running until the operator changes it
-  function syncControls(t) {
-    if (synced || touched || !MAN || !srcInfo(t.src)) return;
-    synced = true;
-    $("selSrc").value = t.src; fillCondOp();
-    $("selCond").value = t.label; $("selCond").onchange();
-    if (srcInfo(t.src).ops?.[t.op]) $("selOp").value = t.op;
-  }
   function hint(t, cls = "") { const h = $("cmdHint"); h.textContent = t; h.className = "hint " + cls; }
   let client = null, deployTimer = 0;
   function send(leaf, obj) {
@@ -280,17 +243,9 @@
     client.publish(`${ROOT}/${leaf}`, JSON.stringify(obj), { qos: 1 });
     return true;
   }
-  function deployDone() { clearTimeout(deployTimer); $("btnDeploy").disabled = false; }
-  $("btnDeploy").onclick = () => {
-    const cmd = { v: 1, cmd: "scenario", id: "ui-" + Date.now().toString(36), src: $("selSrc").value, cond: $("selCond").value, op: $("selOp").value };
-    if (!send("cmd", cmd)) return;
-    hint(`Sent ${cmd.src} ${cmd.cond} at ${opDesc(cmd.src, cmd.op)}. Waiting for the node…`);
-    $("btnDeploy").disabled = true;
-    deployTimer = setTimeout(() => { deployDone(); hint("No reply from the node in 20 s. Is it online?", "err"); }, 20000);
-  };
   $("btnDiagnose").onclick = () => { if (send("ctl", { cmd: "diagnose" })) hint("Diagnosis requested."); };
-  $("btnReset").onclick = () => { if (send("ctl", { cmd: "reset" })) hint("Reset requested."); };
-  if (REPLAY) [$("btnDeploy"), $("btnDiagnose"), $("btnReset")].forEach((b) => (b.disabled = true));
+  $("btnReset").onclick = () => { if (send("ctl", { cmd: "reset" })) hint("Reset requested. A stopped live motor starts again."); };
+  if (REPLAY) [$("btnDiagnose"), $("btnReset")].forEach((b) => (b.disabled = true));
 
   // ------------------------------------------------------------------ links + transport
   const link = (id, state, text) => { const c = $(id); c.className = "link " + (state === true ? "on" : state === false ? "off" : state); c.lastElementChild.textContent = text; };
@@ -391,7 +346,6 @@
   function onTel(t) {
     nodeSeen = Date.now();
     if (!gotTel || !$("emptyMsg").hidden) { gotTel = true; empty(""); }
-    if (!t.test) syncControls(t);
     link("chipNode", true, `Node · ${t.fw || ""}`);
     // only a different machine gets a fresh plot; a new condition on the same motor continues the trace
     if (curSrc !== null && t.src !== curSrc) clearCharts();
@@ -431,7 +385,7 @@
     $("aMachine").textContent = s?.motor || t.src;
     $("aOp").textContent = `${opDesc(t.src, t.op)}${t.test ? " (AI test)" : ""}`;
     $("aSensors").textContent = s?.sensors || "—";
-    $("kvCond").innerHTML = `<b>${esc(t.label)}</b> ${esc(s?.conds?.[t.label] || "")}`;
+    $("kvCond").innerHTML = t.label ? `<b>${esc(t.label)}</b> ${esc(s?.conds?.[t.label] || "")}` : "Live motor: no label. The AI names the fault.";
     $("kvFw").textContent = t.fw || "—";
     if (t.net?.rssi != null) $("kvRssi").textContent = `${t.net.rssi} dBm`;
     if (t.uptime_s != null) $("kvUp").textContent = upText(t.uptime_s);
@@ -564,7 +518,9 @@
   function onStatus(s) {
     if (s.online === false) { link("chipNode", false, "Node offline"); return; }
     nodeSeen = Date.now();
-    if (s.ack && s.ack.id && s.ack.id.startsWith("ui-")) { deployDone(); hint(`${s.ack.ok ? "Node accepted" : "Node rejected"}: ${s.ack.msg}`, s.ack.ok ? "ok" : "err"); }
+    if (s.motor === "stopped") { link("chipNode", "wait", "Node · motor stopped"); hint(s.board || "Motor stopped after the diagnosis. Press Reset / restart motor to run it again.", "ok"); }
+    else if (s.motor === "warming") hint(`Motor warming up: ${s.warm_left_s ?? "?"} s before monitoring starts.`);
+    else if (s.motor === "running" && /stopped|warming/.test($("cmdHint").textContent)) hint("Motor running. The live motor stops by itself when a diagnosis is complete.");
     if (s.ack?.id) $("kvAck").textContent = `${s.ack.id} · ${s.ack.ok ? "ok" : "rejected"}`;
     if (s.rssi != null) $("kvRssi").textContent = `${s.rssi} dBm`;
     if (s.uptime_s != null) $("kvUp").textContent = upText(s.uptime_s);
