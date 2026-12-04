@@ -3,8 +3,15 @@ Live node for the bench rig (source S4): drives the 775 motor and publishes one 
 document per 2 s window, so the bridge, the AI and the dashboard work on the real motor exactly as they do
 on the replayed machines S1-S3.
 
-    python tools/live_node.py                  # starts the motor at D55, warms it up 3 min, then publishes
-    python tools/live_node.py --op D30 --warmup 60
+    python tools/live_node.py                  # warms up, learns today's normal (~3 min), then monitors at D55
+    python tools/live_node.py --no-learn --warmup 180    # use the recorded normal instead
+
+Self-commissioning: on a fresh start the motor warms up for --warmup s at the base drive level, then runs
+--learn-s s at each drive level (30, 55, 80 %) and publishes what "normal" looks like on the rig today
+(retained, topic .../baseline). The bridge uses it in place of the recorded baseline, so re-taping a sensor or
+nudging the shaft magnet does not cause false alarms. Start the node with the motor HEALTHY: whatever is on the
+rig while it learns becomes normal. A Reset after a diagnosis restarts the motor without re-learning, so a fault
+applied while it was stopped is still caught.
 
 The ESP32 runs firmware/s4rec: it reads the sensors and drives the motor; this script cuts the USB stream
 into windows, computes the 18 features with common/pdmfeat.py (the same maths as training) and talks MQTT.
@@ -36,12 +43,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "common"))
 sys.path.insert(0, str(ROOT / "tools"))
 import pdmfeat as pf  # noqa: E402
-from record_s4 import Link, Stream, build_window, physical, WIN_S  # noqa: E402
+from record_s4 import Link, Stream, VibGuard, build_window, physical, WIN_S  # noqa: E402
 
 MAN = json.loads((ROOT / "bridge" / "model" / "manifest.json").read_text())
 SRC = "S4"
 SETTLE_S = 3.5          # after a drive change: the board ramps (1 % per 30 ms), then the speed settles
 RESTART_WARM_S = 20     # after a restart the motor is still warm from the last run
+BASE_FEATS = ["rms", "peak", "crest", "kurt", "x_rms", "y_rms", "z_rms", "b0", "b1", "b2", "b3", "bhf",
+              "a1x", "a2x", "app", "fdom", "cur_rms", "cur_mean", "temp", "rpm"]
+
+
+def trimmed(vals):
+    """mean / sd after dropping glitch windows more than 5 MAD from the median (same rule as training)."""
+    import statistics as st
+    v = [x for x in vals if x is not None and x == x]
+    if len(v) < 5:
+        return None
+    med = st.median(v)
+    mad = 1.4826 * st.median([abs(x - med) for x in v])
+    keep = [x for x in v if abs(x - med) <= 5 * mad] if mad > 0 else v
+    return {"mu": st.fmean(keep), "sd": st.stdev(keep) if len(keep) > 1 else 0.0, "n": len(keep),
+            "dropped": len(v) - len(keep)}
 SHORT = {"healthy": "HEALTHY", "unbalance": "UNBALANCE", "mechanical_rub": "FRICTION", "looseness": "LOOSENESS",
          "bearing_or_brush_wear": "WEAR", "misalignment": "MISALIGN", "electrical_overload": "OVERLOAD",
          "sensor_mounting": "SENSOR", "unknown": "UNKNOWN"}
@@ -66,6 +88,7 @@ class LiveNode:
         print(f"[board] connecting on {a.port} ...")
         self.link = Link(a.port)
         self.stream = Stream()
+        self.guard = VibGuard(a.max_vib)
         t = time.time()
         while self.link.last_aux is None and time.time() - t < 5:
             time.sleep(0.1)
@@ -236,6 +259,7 @@ class LiveNode:
     def pump(self):
         c, a = self.link.take()
         self.stream.feed(c, a)
+        self.shake = getattr(self, "shake", None) or self.guard.tripped(c)
         if a:
             self.fs_track.append((a[-1][0], a[-1][1]))
             if len(self.fs_track) > 400:
@@ -243,6 +267,8 @@ class LiveNode:
 
     def board_fault(self):
         a = self.link.last_aux
+        if getattr(self, "shake", None):
+            return f"{self.shake}: motor stopped for safety"
         if not self.link.alive:
             return "USB link to the board lost"
         if a and a[8] & 2:
@@ -251,10 +277,81 @@ class LiveNode:
             return "the board stopped the motor: keep-alive lost"
         return None
 
+    # ------------------------------------------------------------------ self-commissioning
+    def step(self):
+        """one 0.1 s tick shared by the learning loops: read the board, stop on any fault."""
+        time.sleep(0.1)
+        self.pump()
+        why = self.board_fault()
+        if why:
+            self.board_msg = why
+            self.status(online=False)
+            raise SystemExit(why)
+        if len(self.fs_track) > 20:
+            (ta, ia), (tb, ib) = self.fs_track[-min(len(self.fs_track), 200)], self.fs_track[-1]
+            if tb > ta:
+                self.fs = int(round((ib - ia) / ((tb - ta) / 1000.0)))
+
+    def collect(self, op, seconds):
+        self.drive(op)
+        t_end, feats = time.time() + SETTLE_S + seconds, []
+        while time.time() < t_end:
+            self.step()
+            if time.time() < self.skip_until:
+                self.stream.drop()
+                continue
+            w = self.stream.window(self.fs * WIN_S)
+            if w is None:
+                continue
+            built = build_window(*w, self.fs * WIN_S, self.fs)
+            if built is None:
+                continue
+            hdr, data, _ = built
+            f = pf.features(physical(hdr, data), hdr, self.s["pole_pairs"])
+            f["temp"] = hdr.temp_c if hdr.temp_valid else None
+            f["rpm"] = hdr.rpm
+            feats.append(f)
+        return feats
+
+    def commission(self):
+        self.motor = "learning"
+        self.status()
+        t_end = time.time() + self.a.warmup
+        print(f"[learn] warming up {self.a.warmup:.0f} s at {self.base_op}, then learning normal at every drive level")
+        last = 0.0
+        while time.time() < t_end:
+            self.step()
+            self.stream.drop()
+            if time.time() - last > 5:
+                last = time.time()
+                self.show("WARM UP", f"{int(t_end - time.time())} s left")
+        ops = {}
+        for op in sorted(self.s["ops"], key=lambda o: self.s["ops"][o]["duty"]):
+            self.show("LEARNING", f"normal at {self.s['ops'][op]['duty']} %")
+            feats = self.collect(op, self.a.learn_s)
+            ops[op] = {}
+            for k in BASE_FEATS:
+                stat = trimmed([f.get(k) for f in feats])
+                if stat:
+                    ops[op][k] = stat
+            r, c = ops[op].get("rms", {}), ops[op].get("cur_rms", {})
+            print(f"[learn] {op}: {len(feats)} windows  rms {r.get('mu', 0):.2f} m/s2  current {c.get('mu', 0):.3f} A  "
+                  f"rpm {ops[op].get('rpm', {}).get('mu', 0):.0f}")
+        doc = {"schema": "pdm.baseline.v1", "src": SRC, "device_id": self.cfg["device_id"],
+               "learned_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+               "windows": {op: (v.get("rms") or {}).get("n", 0) for op, v in ops.items()}, "ops": ops}
+        self.c.publish(f"{self.root}/baseline", json.dumps(doc), qos=1, retain=True)
+        print(f"[learn] normal published for {sorted(ops)}; monitoring starts at {self.base_op}")
+        self.op = self.base_op
+        self.drive(self.op)
+        self.motor = "warming"
+
     def run(self):
         self.drive(self.op)
         self.link.cmd("led a 0"); self.link.cmd("led t 0")
-        if self.a.warmup > 0:   # the baseline was recorded on a warm motor; a cold one draws ~10 % more current
+        if self.a.learn:
+            self.commission()
+        elif self.a.warmup > 0:   # the recorded baseline was taken on a warm motor; a cold one draws ~10 % more current
             print(f"[node] warming the motor up for {self.a.warmup:.0f} s before publishing")
             self.skip_until = time.time() + self.a.warmup
             self.motor = "warming"
@@ -344,7 +441,10 @@ def main():
     ap.add_argument("--port", default="COM7")
     ap.add_argument("--op", choices=list(MAN["sources"][SRC]["ops"]), help="drive level to start at (default D55)")
     ap.add_argument("--seconds", type=float, default=0, help="stop the motor and exit after this long (0 = run until Ctrl-C)")
-    ap.add_argument("--warmup", type=float, default=180, help="run the motor this long before publishing (default 180 s)")
+    ap.add_argument("--warmup", type=float, default=60, help="warm-up before learning, or before publishing with --no-learn (s)")
+    ap.add_argument("--learn-s", type=float, default=40, help="seconds of learning at each drive level (default 40)")
+    ap.add_argument("--no-learn", dest="learn", action="store_false", help="use the recorded normal instead of learning it")
+    ap.add_argument("--max-vib", type=float, default=30.0, help="stop the motor above this vibration, m/s2 rms over 1 s (default 30)")
     a = ap.parse_args()
     node = LiveNode(a, json.loads(Path(a.config).read_text()))
     try:

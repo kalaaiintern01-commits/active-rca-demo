@@ -1,0 +1,8 @@
+# Wokwi for VS Code - the rebuilt breadboard with the sensor-check program.
+#   1. cd firmware/diag/sensorcheck && pio run
+#   2. F1 -> "Wokwi: Select Config File" -> active-rca-demo/firmware/diag/sensorcheck/wokwi.toml
+#   3. F1 -> "Wokwi: Start Simulator"
+[wokwi]
+version = 1
+firmware = ".pio/build/esp32dev/firmware.bin"
+elf = ".pio/build/esp32dev/firmware.elf"

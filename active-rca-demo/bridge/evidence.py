@@ -24,7 +24,12 @@ NOTES = {
            "Three-axis accelerometer at about 3 kHz on the motor can, so bhf is unavailable; a1x is measured at the speed the Hall sensor reports.",
            "Shaft lines in this rig: 1x carries unbalance and grows roughly with speed squared; 5x is the commutator (five segments).",
            "Can temperature follows the room and how long the motor has run: use it as a trend within this episode, not against the baseline.",
-           "Current is the supply current into the drive; the motor runs unloaded, so a rise in current at the same drive level means added mechanical load."],
+           "Current is the supply current into the drive; the motor runs unloaded, so a rise in current at the same drive level means added mechanical load.",
+           "The healthy 1x level and the 50-200 Hz band on this rig depend on where the shaft's own speed-sensor magnet sits and moved by -50 % to +100 % between two recording days, so do not match their exact ratios; use their direction and how they change with speed. Current, speed, b2 and rms were stable to a few percent across days.",
+           "Physics of the faults this rig can show: unbalance (extra mass on the shaft) raises 1x and b1 and grows steeply with speed - often invisible at D30, strong at D80 - with current and speed unchanged. "
+           "Mechanical rub / friction raises current (about +30-40 %) and lowers speed (about -5-8 %) at the same drive level, while 1x falls. "
+           "A loose mount (base on a soft support) raises 1x, b1 and b2 at D30 and D55 and is absorbed at D80, where vibration can even fall below normal; current and speed unchanged. "
+           "A speed test separates unbalance (worse at higher speed) from a loose mount (worse at lower speed)."],
 }
 
 
@@ -58,7 +63,7 @@ def sig(x, n=4):
     return float(f"{x:.{n}g}")
 
 
-def feature_table(vals: dict, base: dict | None, ref: dict | None = None) -> dict:
+def feature_table(vals: dict, base: dict | None, ref: dict | None = None, src: str = "") -> dict:
     """value, healthy mean, ratio and z per feature; optional ratio against a reference (other op)."""
     rows = {}
     for f in EVIDENCE_FEATS:
@@ -72,7 +77,7 @@ def feature_table(vals: dict, base: dict | None, ref: dict | None = None) -> dic
             if f not in ("rpm", "fdom") and b["mu"] != 0:
                 r["ratio"] = sig(v / b["mu"], 3)
             if f != "rpm":
-                r["z"] = round((v - b["mu"]) / sd_eff(f, b["mu"], b["sd"]), 1)
+                r["z"] = round((v - b["mu"]) / sd_eff(f, b["mu"], b["sd"], src), 1)
         if ref is not None and ref.get(f) not in (None, 0) and f not in ("fdom",):
             r["vs_current_op"] = sig(v / ref[f], 3)
         rows[f] = r
@@ -85,6 +90,16 @@ def signature_library(sigs: dict, man: dict, src: str) -> dict | None:
     truth = man["sources"][src]["truth"]
     return {truth[code]: {op: {f: sig(r, 3) for f, r in feats.items()} for op, feats in ops.items()}
             for code, ops in sigs[src].items()}
+
+
+def signature_ranges(sigs: dict, man: dict, src: str) -> dict | None:
+    """[lowest, highest, sessions] of each reference ratio, where a fingerprint was recorded in several sessions."""
+    rng = sigs.get(f"{src}:range")
+    if not rng:
+        return None
+    truth = man["sources"][src]["truth"]
+    return {truth[code]: {op: {f: v for f, v in feats.items() if v[2] > 1} for op, feats in ops.items()}
+            for code, ops in rng.items() if code in truth}
 
 
 def build(ep, base_windows: list[dict], history: list[dict], baselines: dict, sigs: dict, man: dict,
@@ -100,9 +115,10 @@ def build(ep, base_windows: list[dict], history: list[dict], baselines: dict, si
                     "operating_points": {k: v["desc"] for k, v in s["ops"].items()}, "current_op": ep.base_op},
         "gate": {"flagged_features": ep.flagged, "z_threshold": 3.0,
                  "not_gated_here": sorted(GATE_EXCLUDE.get(src, []))},
-        "now": {"op": ep.base_op, "windows_averaged": len(base_windows), "features": feature_table(now, b_now)},
+        "now": {"op": ep.base_op, "windows_averaged": len(base_windows), "features": feature_table(now, b_now, src=src)},
         "tests": [],
         "reference_signatures": signature_library(sigs, man, src),
+        "reference_signature_ranges": signature_ranges(sigs, man, src),
         "allowed_tests": allowed,
         "allowed_causes": s["causes"],
         "notes": NOTES.get(src, []),
@@ -118,7 +134,7 @@ def build(ep, base_windows: list[dict], history: list[dict], baselines: dict, si
                "hold_s": t["hold_s"], "status": t["status"]}
         if t["status"] == "done":
             row["windows_averaged"] = len(t["windows"])
-            row["features"] = feature_table(mean_feats(t["windows"]), baselines.get(src, {}).get(t["op"]), now)
+            row["features"] = feature_table(mean_feats(t["windows"]), baselines.get(src, {}).get(t["op"]), now, src)
         else:
             row["detail"] = t.get("detail", "")
         ev["tests"].append(row)

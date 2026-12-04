@@ -351,12 +351,14 @@
    "conds": {
     "OK": "healthy",
     "UB": "unbalance: extra magnet stacked on the shaft magnet",
-    "FR": "friction: wooden stick pressed lightly on the shaft"
+    "FR": "friction: wooden stick pressed lightly on the shaft",
+    "LS": "loose mount: base board resting on two sponges, free to rock"
    },
    "truth": {
     "OK": "healthy",
     "UB": "unbalance",
-    "FR": "mechanical_rub"
+    "FR": "mechanical_rub",
+    "LS": "looseness"
    },
    "ops": {
     "D30": {

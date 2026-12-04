@@ -35,14 +35,28 @@ GATE_EXCLUDE = {"S2": {"kurt", "crest"},
                 # 0-50 Hz band carries the 27 Hz shaft line at 30 % drive, which wanders - both stay evidence only
                 "S4": {"temp", "b0"}}
 
+# Per-source gate rules.
+# S4 (live rig) is a hand-built bench: re-taping the sensor or nudging the shaft magnet moves the healthy
+# vibration levels by tens of percent, so its spread floors are wider, and its vibration features only raise
+# the gate when they go UP. Every fault on this rig raises something - unbalance and a loose mount raise
+# vibration, friction raises current - while a shaft that runs smoother than when "normal" was recorded is
+# not a fault. Current stays two-sided.
+SOURCE_RULES = {
+    "S4": {
+        "floor": {"rms": {"rel": 0.10}, "crest": {"rel": 0.15}, "kurt": {"rel": 0.25}, "b1": {"rel": 0.35},
+                  "b2": {"rel": 0.35}, "b3": {"rel": 0.35}, "cur_rms": {"rel": 0.06}},
+        "rise_only": {"rms", "crest", "kurt", "b0", "b1", "b2", "b3", "bhf"},
+    },
+}
+
 # features shown to the reasoning layer (superset of the gate set)
 EVIDENCE_FEATS = ["rms", "peak", "crest", "kurt", "x_rms", "y_rms", "z_rms",
                   "b0", "b1", "b2", "b3", "bhf", "a1x", "a2x", "app", "fdom",
                   "cur_rms", "temp", "rpm"]
 
 
-def sd_eff(feat: str, mu: float, sd: float) -> float:
-    rule = GATE_FEATS.get(feat, {"rel": 0.1})
+def sd_eff(feat: str, mu: float, sd: float, src: str = "") -> float:
+    rule = SOURCE_RULES.get(src, {}).get("floor", {}).get(feat) or GATE_FEATS.get(feat, {"rel": 0.1})
     floor = rule.get("abs", 0.0) + rule.get("rel", 0.0) * abs(mu)
     return max(sd, floor, 1e-12)
 
@@ -53,6 +67,7 @@ def zscores(baseline: dict | None, feats: dict, src: str = "") -> dict:
     if not baseline:
         return z
     skip = GATE_EXCLUDE.get(src, set())
+    rise_only = SOURCE_RULES.get(src, {}).get("rise_only", set())
     for f in GATE_FEATS:
         if f in skip:
             continue
@@ -61,7 +76,9 @@ def zscores(baseline: dict | None, feats: dict, src: str = "") -> dict:
             continue
         if isinstance(v, float) and math.isnan(v):
             continue
-        z[f] = (v - b["mu"]) / sd_eff(f, b["mu"], b["sd"])
+        z[f] = (v - b["mu"]) / sd_eff(f, b["mu"], b["sd"], src)
+        if f in rise_only:
+            z[f] = max(z[f], 0.0)
     return z
 
 

@@ -97,7 +97,7 @@ class Bridge:
     # ------------------------------------------------------------------ mqtt
     def on_connect(self, client, userdata, flags, reason, props):
         log(f"[mqtt] connected to {self.cfg['broker']['host']} ({reason}) root={self.root}")
-        for leaf in ("telemetry", "status", "ctl"):
+        for leaf in ("telemetry", "status", "ctl", "baseline"):
             client.subscribe(f"{self.root}/{leaf}", qos=1)
         self.pub("bridge", {"online": True, "engine": self.engine.label, "started": now_iso(),
                             "max_tests": self.ec["max_tests"], "p_stop": self.ec["p_stop"]}, retain=True)
@@ -148,6 +148,12 @@ class Bridge:
             self.on_telemetry(msg)
         elif leaf == "status":
             self.on_status(msg)
+        elif leaf == "baseline":
+            # normal as learned on the live rig at start-up (tools/live_node.py); replaces the recorded one for that machine
+            src, ops = msg.get("src"), msg.get("ops")
+            if src in self.man["sources"] and isinstance(ops, dict) and ops:
+                self.baselines[src] = {**self.baselines.get(src, {}), **ops}
+                log(f"[baseline] {src}: using the normal learned on the rig at {msg.get('learned_at')} for {sorted(ops)}")
         elif leaf == "ctl":
             cmd = msg.get("cmd")
             if cmd == "diagnose" and self.state in ("monitor", "latched"):
@@ -211,7 +217,7 @@ class Bridge:
 
     def publish_gate(self, t, f, r):
         b = self.gate.baseline(t["src"], t["op"]) or {}
-        band = {k: [evidence.sig(b[k]["mu"]), evidence.sig(sd_eff(k, b[k]["mu"], b[k]["sd"]))]
+        band = {k: [evidence.sig(b[k]["mu"]), evidence.sig(sd_eff(k, b[k]["mu"], b[k]["sd"], t["src"]))]
                 for k in ("rms", "temp", "cur_rms", "bhf", "b3") if k in b}
         self.pub("gate", {
             "seq": t["seq"], "ts": t["ts"], "src": t["src"], "op": t["op"], "scn": t["scn"],
@@ -267,8 +273,14 @@ class Bridge:
         if len(ep.tests) >= self.ec["max_tests"]:
             allowed = {}
         step = len(ep.steps) + 1
-        prompt = evidence.build(ep, ep.base_windows, list(self.hist), self.baselines, self.sigs, self.man, allowed, step)
-        schema = rca_schema(self.man["sources"][ep.src]["causes"], list(allowed))
+        try:
+            prompt = evidence.build(ep, ep.base_windows, list(self.hist), self.baselines, self.sigs, self.man, allowed, step)
+            schema = rca_schema(self.man["sources"][ep.src]["causes"], list(allowed))
+        except Exception as e:      # never sit in "diagnosing" with no request in flight
+            err = f"evidence build failed: {type(e).__name__}: {e}"
+            log(f"[llm] {ep.id} {err}")
+            self.finalize(None, "engine_error", err)
+            return
         (self.runs / f"{ep.id}-step{step}-prompt.txt").write_text(prompt, encoding="utf-8")
         log(f"[llm] {ep.id} step {step} -> {self.engine.label} ({len(prompt)} chars, {len(allowed)} tests allowed)")
         eng = self.engine

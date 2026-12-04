@@ -89,17 +89,32 @@ struct { uint8_t src, cond, baseOp; uint32_t epoch; } scn = {DEFAULT_SRC, DEFAUL
 struct { bool active; char id[32]; uint8_t op; uint16_t hold, done; bool settle; uint32_t resumeWin; } test = {};
 struct { bool scn; uint8_t src, cond, op; bool test; char id[32]; uint8_t top; uint16_t hold; bool abort; uint8_t blink; } pend = {};
 
+// PUB LED, mirrored on PIN_LED_PUB2 when config.local.h defines one (a breadboard whose green LED
+// may sit on either of two pins)
+static void setPub(bool on) {
+  digitalWrite(PIN_LED_PUB, on ? HIGH : LOW);
+#ifdef PIN_LED_PUB2
+  digitalWrite(PIN_LED_PUB2, on ? HIGH : LOW);
+#endif
+}
+
+static void led(uint8_t pin, bool on) {
+  if (pin == PIN_LED_PUB) setPub(on);
+  else digitalWrite(pin, on ? HIGH : LOW);
+}
+
 // green, blue, red one at a time, then all three together - a dark LED here is a wiring fault
 static void lampTest(uint8_t rounds) {
   const uint8_t leds[3] = {PIN_LED_PUB, PIN_LED_TEST, PIN_LED_ALARM};
   for (uint8_t r = 0; r < rounds; r++) {
-    for (uint8_t p : leds) { digitalWrite(p, HIGH); delay(350); digitalWrite(p, LOW); }
-    for (uint8_t p : leds) digitalWrite(p, HIGH);
+    for (uint8_t p : leds) { led(p, true); delay(350); led(p, false); }
+    for (uint8_t p : leds) led(p, true);
     delay(600);
-    for (uint8_t p : leds) digitalWrite(p, LOW);
+    for (uint8_t p : leds) led(p, false);
     delay(200);
   }
-  Serial.printf("[led] lamp test x%u done: PUB green D25, TEST blue D26, ALARM red D27\n", rounds);
+  Serial.printf("[led] lamp test x%u done: PUB green GPIO%u, TEST blue GPIO%u, ALARM red GPIO%u\n", rounds,
+                PIN_LED_PUB, PIN_LED_TEST, PIN_LED_ALARM);
 }
 struct { uint8_t op; uint32_t win, total; char path[72]; } rp = {};
 struct { char id[32]; bool ok; char msg[48]; } ack = {"", true, ""};
@@ -311,7 +326,7 @@ static void pollButtons() {
 static uint32_t pubLedOffAt = 0;   // PUB LED stays lit ~200 ms per window, switched off in service()
 
 static void service() {
-  if (pubLedOffAt && (int32_t)(millis() - pubLedOffAt) >= 0) { digitalWrite(PIN_LED_PUB, LOW); pubLedOffAt = 0; }
+  if (pubLedOffAt && (int32_t)(millis() - pubLedOffAt) >= 0) { setPub(false); pubLedOffAt = 0; }
   if (mqtt.connected()) mqtt.loop();
   if (statusDirty) publishStatus();
   pollButtons();
@@ -480,7 +495,7 @@ static void publishTelemetry() {
   bool ok = mqtt.connected() && len > 0 && len < sizeof(buf) - 1 &&
             mqtt.publish(TOPIC_TELEMETRY, (const uint8_t *)buf, len, false);
   if (!ok) pubFails++;
-  digitalWrite(PIN_LED_PUB, HIGH);
+  setPub(true);
   pubLedOffAt = millis() + 200;
   Serial.printf("[pub] #%lu %s %s %s rms=%.3f%s %s len=%u heap=%uk%s\n", (unsigned long)seq, s.id,
                 s.conds[scn.cond], s.ops[rp.op], feat.rms, (hdr.flags & 1) ? "m/s2" : "au",
@@ -570,6 +585,9 @@ void setup() {
   pinMode(PIN_BTN_FAULT, INPUT_PULLUP);
   pinMode(PIN_BTN_SOURCE, INPUT_PULLUP);
   pinMode(PIN_LED_PUB, OUTPUT);
+#ifdef PIN_LED_PUB2
+  pinMode(PIN_LED_PUB2, OUTPUT);
+#endif
   pinMode(PIN_LED_TEST, OUTPUT);
   pinMode(PIN_LED_ALARM, OUTPUT);
   lampTest(1);

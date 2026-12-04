@@ -29,14 +29,22 @@ REC = ROOT / "recordings" / "S4"
 MODEL = ROOT / "bridge" / "model"
 SITE = ROOT / "site" / "data"
 
-# recording folder -> (condition code, which ops to take from it)
+# recording folder -> (condition code, which ops to take from it, session); folders that do not exist are skipped.
+# A session is one state of the rig: its faults are scored against the healthy baseline recorded in the same
+# session (signatures are ratios to healthy, and those carry over between rig states), while the gate uses the
+# healthy baseline of the newest session, i.e. the rig as it is now.
 RECORDINGS = {
-    "table_baseline2": ("OK", None),
-    "table_unbalance1": ("UB", None),
-    "table_friction_D30": ("FR", None),
-    "table_friction_D55": ("FR", None),
+    "table_baseline2": ("OK", None, "s2"),
+    "table_unbalance1": ("UB", None, "s2"),
+    "table_friction_D30": ("FR", None, "s2"),
+    "table_friction_D55": ("FR", None, "s2"),
+    "table_baseline3": ("OK", None, "s3"),
+    "table_loose1": ("LS", None, "s3"),
+    "table_unbalance2": ("UB", None, "s3"),
+    "table_friction2_D30": ("FR", None, "s3"),
+    "table_friction2_D55": ("FR", None, "s3"),
 }
-COND_OF = {"healthy": "OK", "unbalance": "UB", "friction": "FR"}
+COND_OF = {"healthy": "OK", "unbalance": "UB", "friction": "FR", "looseness": "LS"}
 
 S4 = {
     "name": "MOTOR-01 live rig (775 brushed DC motor)",
@@ -45,8 +53,9 @@ S4 = {
     "fs": 3049, "pole_pairs": 1, "channels": ["ax", "ay", "az", "cur"], "vib_unit": "m/s2",
     "conds": {"OK": "healthy",
               "UB": "unbalance: extra magnet stacked on the shaft magnet",
-              "FR": "friction: wooden stick pressed lightly on the shaft"},
-    "truth": {"OK": "healthy", "UB": "unbalance", "FR": "mechanical_rub"},
+              "FR": "friction: wooden stick pressed lightly on the shaft",
+              "LS": "loose mount: base board resting on two sponges, free to rock"},
+    "truth": {"OK": "healthy", "UB": "unbalance", "FR": "mechanical_rub", "LS": "looseness"},
     "ops": {"D30": {"rpm": 1607, "duty": 30, "desc": "30 % drive (~1600 rpm)"},
             "D55": {"rpm": 3164, "duty": 55, "desc": "55 % drive (~3160 rpm)"},
             "D80": {"rpm": 4766, "duty": 80, "desc": "80 % drive (~4770 rpm)"}},
@@ -63,7 +72,7 @@ SIG_FEATS = ["rms", "crest", "kurt", "b0", "b1", "b2", "b3", "a1x", "a2x", "cur_
 
 def load() -> pd.DataFrame:
     frames = []
-    for folder, (code, ops) in RECORDINGS.items():
+    for folder, (code, ops, session) in RECORDINGS.items():
         p = REC / folder / "windows.csv"
         if not p.exists():
             print(f"  (missing {p.relative_to(ROOT)}, skipped)")
@@ -72,6 +81,7 @@ def load() -> pd.DataFrame:
         d["cond"] = d["cond"].map(lambda c: COND_OF.get(c, c))
         assert set(d["cond"]) == {code}, (folder, set(d["cond"]))
         d["folder"] = folder
+        d["session"] = session
         frames.append(d if ops is None else d[d.op.isin(ops)])
     return pd.concat(frames, ignore_index=True)
 
@@ -79,13 +89,28 @@ def load() -> pd.DataFrame:
 def model(win: pd.DataFrame):
     feats = list(GATE_FEATS) + ["peak", "x_rms", "y_rms", "z_rms", "a1x", "a2x", "app", "fdom", "cur_mean", "rpm"]
     h = win[win.cond == "OK"]
-    base = {op: {f: trimmed_stats(g[f]) for f in feats if f in g and g[f].notna().sum() >= 3} for op, g in h.groupby("op")}
-    sig = {}
-    for (cond, op), g in win.groupby(["cond", "op"]):
-        b = base.get(op, {})
-        sig.setdefault(cond, {})[op] = {f: round(float(g[f].median() / b[f]["mu"]), 3)
-                                        for f in SIG_FEATS if f in b and g[f].notna().any() and b[f]["mu"] not in (0, None)}
-    return base, sig
+    by_session = {sess: {op: {f: trimmed_stats(g[f]) for f in feats if f in g and g[f].notna().sum() >= 3}
+                         for op, g in hs.groupby("op")} for sess, hs in h.groupby("session")}
+    gate_session = sorted(by_session)[-1]
+    base = by_session[gate_session]
+    print(f"gate baseline: session {gate_session} ({', '.join(sorted(h[h.session == gate_session].folder.unique()))})")
+    per = {}                       # cond -> op -> feature -> [ratio in each session]
+    for (cond, op, sess), g in win.groupby(["cond", "op", "session"]):
+        if cond == "OK" and sess != gate_session:
+            continue
+        b = by_session.get(sess, {}).get(op, {})
+        if not b:
+            print(f"  ({cond} {op} in session {sess} has no healthy baseline at that op - skipped)")
+            continue
+        for f in SIG_FEATS:
+            if f in b and g[f].notna().any() and b[f]["mu"] not in (0, None):
+                per.setdefault(cond, {}).setdefault(op, {}).setdefault(f, []).append(float(g[f].median() / b[f]["mu"]))
+    # the library keeps the median over sessions; the range shows how much a fingerprint moved between rig states
+    sig = {c: {op: {f: round(float(pd.Series(v).median()), 3) for f, v in fs.items()} for op, fs in ops.items()}
+           for c, ops in per.items()}
+    rng = {c: {op: {f: [round(min(v), 3), round(max(v), 3), len(v)] for f, v in fs.items()} for op, fs in ops.items()}
+           for c, ops in per.items()}
+    return base, sig, rng
 
 
 def gate_eval(win, base):
@@ -108,7 +133,7 @@ def merge(path: Path, key: str, value):
     if key == "sources":
         d["sources"]["S4"] = value
     else:
-        d["S4"] = value
+        d[key] = value
     path.write_text(json.dumps(d, indent=1))
 
 
@@ -117,9 +142,10 @@ def main():
     ap.add_argument("--slices", help="also copy the recordings as replay slices into <dir>/S4/<cond>_<op>.bin")
     a = ap.parse_args()
     win = load()
-    base, sig = model(win)
+    base, sig, rng = model(win)
     merge(MODEL / "baselines.json", "S4", base)
     merge(MODEL / "signatures.json", "S4", sig)
+    merge(MODEL / "signatures.json", "S4:range", rng)
     merge(MODEL / "manifest.json", "sources", S4)
     merge(SITE / "manifest.json", "sources", S4)
     print("S4 written: ops", sorted(base), "| signatures", {c: sorted(o) for c, o in sig.items()})
@@ -127,7 +153,7 @@ def main():
     if a.slices:
         out = Path(a.slices) / "S4"
         out.mkdir(parents=True, exist_ok=True)
-        for folder, (code, _) in RECORDINGS.items():
+        for folder, (code, _, _) in RECORDINGS.items():
             for f in (REC / folder).glob("*_D*.bin"):
                 op = f.stem.split("_")[-1]
                 shutil.copy(f, out / f"{code}_{op}.bin")

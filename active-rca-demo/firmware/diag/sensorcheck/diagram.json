@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "author": "Mehul Rawat, Atharva Palande (PCCoE)",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-v1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "board-ssd1306",
+      "id": "oled",
+      "top": -150,
+      "left": 170,
+      "attrs": {
+        "i2cAddress": "0x3c"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnFault",
+      "top": 20,
+      "left": 260,
+      "attrs": {
+        "color": "red",
+        "label": "FAULT",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnSource",
+      "top": 90,
+      "left": 260,
+      "attrs": {
+        "color": "blue",
+        "label": "SOURCE",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledPub",
+      "top": 170,
+      "left": 250,
+      "attrs": {
+        "color": "green",
+        "label": "PUB D4"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledTest",
+      "top": 170,
+      "left": 310,
+      "attrs": {
+        "color": "blue",
+        "label": "TEST RX2"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledAlarm",
+      "top": 170,
+      "left": 370,
+      "attrs": {
+        "color": "red",
+        "label": "ALARM TX2"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 250,
+      "left": 240,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 250,
+      "left": 300,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r3",
+      "top": 250,
+      "left": 360,
+      "rotate": 90,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "board-ds18b20",
+      "id": "temp",
+      "top": 40,
+      "left": -210,
+      "attrs": {
+        "temperature": "27.5"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r4k7",
+      "top": -10,
+      "left": -160,
+      "rotate": 0,
+      "attrs": {
+        "value": "4700"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnHall",
+      "top": 170,
+      "left": -230,
+      "attrs": {
+        "color": "yellow",
+        "label": "HALL (press = magnet passes)",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r10k",
+      "top": 130,
+      "left": -160,
+      "rotate": 0,
+      "attrs": {
+        "value": "10000"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "t1",
+      "top": -200,
+      "left": -230,
+      "attrs": {
+        "text": "Live rig breadboard - sensor check (same pins as the real board)",
+        "fontSize": "13px"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "t2",
+      "top": 310,
+      "left": -230,
+      "attrs": {
+        "text": "HALL button + 10k pull-up = the LM393 Hall module's DO output (active low). INA219 and ADXL345 have no Wokwi part and show 'none'.\nFAULT toggles the TEST LED, SOURCE toggles the ALARM LED, PUB blinks every second. Click the DS18B20 to change its temperature.",
+        "fontSize": "12px"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX0",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX0",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "oled:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "oled:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "oled:SCL",
+      "esp:D22",
+      "cyan",
+      []
+    ],
+    [
+      "oled:SDA",
+      "esp:D21",
+      "blue",
+      []
+    ],
+    [
+      "btnFault:1.l",
+      "esp:D18",
+      "orange",
+      []
+    ],
+    [
+      "btnFault:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btnSource:1.l",
+      "esp:D19",
+      "orange",
+      []
+    ],
+    [
+      "btnSource:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "ledPub:A",
+      "esp:D4",
+      "green",
+      []
+    ],
+    [
+      "ledPub:C",
+      "r1:1",
+      "black",
+      []
+    ],
+    [
+      "r1:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "ledTest:A",
+      "esp:RX2",
+      "blue",
+      []
+    ],
+    [
+      "ledTest:C",
+      "r2:1",
+      "black",
+      []
+    ],
+    [
+      "r2:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "ledAlarm:A",
+      "esp:TX2",
+      "red",
+      []
+    ],
+    [
+      "ledAlarm:C",
+      "r3:1",
+      "black",
+      []
+    ],
+    [
+      "r3:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "temp:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "temp:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "temp:DQ",
+      "esp:D15",
+      "yellow",
+      []
+    ],
+    [
+      "r4k7:1",
+      "temp:DQ",
+      "yellow",
+      []
+    ],
+    [
+      "r4k7:2",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "btnHall:1.l",
+      "esp:D23",
+      "white",
+      []
+    ],
+    [
+      "btnHall:2.l",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "r10k:1",
+      "esp:D23",
+      "white",
+      []
+    ],
+    [
+      "r10k:2",
+      "esp:3V3",
+      "red",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

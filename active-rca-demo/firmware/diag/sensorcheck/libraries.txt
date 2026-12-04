@@ -1,0 +1,6 @@
+# Wokwi library list - sensor check (wokwi.com: paste src/main.cpp as sketch.ino + diagram.json + this file)
+Adafruit SSD1306
+Adafruit GFX Library
+Adafruit BusIO
+OneWire
+DallasTemperature

@@ -102,6 +102,7 @@
 #ifndef PIN_LED_PUB
   #define PIN_LED_PUB     25       // green: blinks on every publish
 #endif
+// optional PIN_LED_PUB2 (config.local.h only): a second pin that mirrors the PUB LED
 #ifndef PIN_LED_TEST
   #define PIN_LED_TEST    26       // blue:  on while an active test runs
 #endif

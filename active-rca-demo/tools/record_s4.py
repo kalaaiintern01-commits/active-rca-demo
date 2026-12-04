@@ -182,6 +182,27 @@ class Stream:
         return i0, x, inside
 
 
+class VibGuard:
+    """Vibration over the last ~1 s of raw samples (AC rms, all three axes, m/s2). Used to stop the motor when the
+    rig shakes far harder than anything recorded (healthy 80 % is ~6 m/s2, unbalance at 80 % ~11)."""
+
+    def __init__(self, limit: float, keep: int = 3000):
+        self.limit, self.keep = limit, keep
+        self.buf = np.empty((0, 3), dtype=np.float64)
+
+    def feed(self, chunks) -> float | None:
+        if chunks:
+            self.buf = np.vstack([self.buf] + [x.astype(np.float64) for _, x in chunks])[-self.keep:]
+        if len(self.buf) < self.keep // 3:
+            return None
+        v = (self.buf - self.buf.mean(0)) * VIB_SCALE
+        return float(np.sqrt((v ** 2).sum(1).mean()))
+
+    def tripped(self, chunks) -> str | None:
+        r = self.feed(chunks)
+        return f"vibration {r:.1f} m/s2 is above the {self.limit:.0f} m/s2 safety limit" if r and r > self.limit else None
+
+
 def build_window(i0, x, aux, n, fs):
     """-> (WinHeader, int16 data (n, 4), info dict) or None when the slow readings are unusable."""
     if len(aux) < 4:
@@ -223,6 +244,8 @@ def main():
     ap.add_argument("--settle", type=float, default=20.0, help="seconds at speed before a rec step starts recording")
     ap.add_argument("--fs", type=int, default=FS_NOMINAL, help="sample rate used until the real rate has been measured")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--max-vib", type=float, default=30.0,
+                    help="stop the motor if vibration over the last second exceeds this, m/s2 rms (default 30)")
     args = ap.parse_args()
 
     out = Path(args.out) if args.out else ROOT / "recordings" / "S4" / time.strftime("%Y%m%d-%H%M")
@@ -235,21 +258,27 @@ def main():
     n = args.fs * WIN_S
 
     link = Link(args.port)
+    guard = VibGuard(args.max_vib)
     stream = Stream()
     rows, summary = [], []
     csv_path = out / "windows.csv"
     fs_track = []
     ok = True
 
+    shake = [None]
+
     def pump():
         c, a = link.take()
         stream.feed(c, a)
+        shake[0] = shake[0] or guard.tripped(c)
         if a:
             fs_track.append((a[-1][0], a[-1][1]))
         return a
 
     def fault():
         a = link.last_aux
+        if shake[0]:
+            return shake[0]
         if not link.alive:
             return "serial link lost"
         if a and a[8] & 2:

@@ -155,15 +155,35 @@ struct Aux {
 #pragma pack(pop)
 
 // ------------------------------------------------------------------ OLED + LEDs
-static Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+static Adafruit_SSD1306 oled(128, 64, &Wire, -1, 100000UL, 100000UL);   // the library talks at 400 kHz by default; the long jumpers garble that
 static bool oledOk = false;
+
+// The jumper wires to this OLED garble long I2C bursts (a garbled data burst is read as commands, one of them
+// "display off"), so the panel is set up and refreshed here in short transfers: one command per transfer and
+// 16 data bytes per transfer. The library is used only to draw into its frame buffer.
+static void oledCmd(uint8_t c) { Wire.beginTransmission(0x3C); Wire.write(0x00); Wire.write(c); Wire.endTransmission(); }
+static void oledInit() {
+  const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8,
+                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0x2E, 0xAF};
+  for (uint8_t c : init) oledCmd(c);
+}
+static void oledFlush() {
+  for (uint8_t c : {(uint8_t)0x21, (uint8_t)0, (uint8_t)127, (uint8_t)0x22, (uint8_t)0, (uint8_t)7}) oledCmd(c);
+  const uint8_t *buf = oled.getBuffer();
+  for (int i = 0; i < 1024; i += 16) {
+    Wire.beginTransmission(0x3C); Wire.write(0x40); Wire.write(buf + i, 16); Wire.endTransmission();
+  }
+}
 static char stBig[12] = "STARTING", stDetail[24] = "waiting for laptop";
 static bool ledTest = false, ledAlarm = false;
 static uint32_t pubBlinkUntil = 0;
 static uint32_t rpmShown = 0;
 
+static bool oledHold = false;   // the "oledtest" command owns the screen while it runs
+static int oledStatus() { Wire.requestFrom((uint16_t)0x3C, (size_t)1); return Wire.available() ? Wire.read() : -1; }
+
 static void drawOled(uint16_t busMv, int16_t curMa, int16_t tempC100, bool tempValid) {
-  if (!oledOk) return;
+  if (!oledOk || oledHold) return;
   oled.clearDisplay();
   oled.setTextColor(SSD1306_WHITE);
   oled.setTextSize(1); oled.setCursor(0, 0);
@@ -175,7 +195,7 @@ static void drawOled(uint16_t busMv, int16_t curMa, int16_t tempC100, bool tempV
   oled.setCursor(0, 56);
   if (tempValid) oled.printf("%5.1f C   %5.2f V", tempC100 / 100.0f, busMv / 1000.0f);
   else oled.printf("temp --    %5.2f V", busMv / 1000.0f);
-  oled.display();
+  oledFlush();
 }
 
 static void leds(uint32_t now) {
@@ -193,7 +213,7 @@ void setup() {
   ledcSetup(0, 20000, 8); ledcAttachPin(PIN_RPWM, 0); ledcWrite(0, 0);
   delay(100);
 
-  Wire.begin(21, 22); Wire.setClock(400000); Wire.setTimeOut(20);   // 400 kHz: an OLED frame takes ~25 ms
+  Wire.begin(21, 22); Wire.setClock(100000); Wire.setTimeOut(20);   // 100 kHz: the long jumper wires garble 400 kHz (an OLED frame then takes ~95 ms)
   Wire.beginTransmission(0x40); inaOk = Wire.endTransmission() == 0;
   if (inaOk) {   // reset first: the chip keeps any earlier configuration until it loses power
     Wire.beginTransmission(0x40); Wire.write(0x00); Wire.write(0x80); Wire.write(0x00); Wire.endTransmission();
@@ -202,12 +222,16 @@ void setup() {
     // The motor is switched at 20 kHz, so a single 0.5 ms sample lands on a random point of the current ripple.
     Wire.beginTransmission(0x40); Wire.write(0x00); Wire.write(0x39); Wire.write(0xEF); Wire.endTransmission();
   }
-  oledOk = oled.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  Wire.beginTransmission(0x3C);
+  if (Wire.endTransmission() == 0 && oled.begin(SSD1306_SWITCHCAPVCC, 0x3C, false, false)) {   // buffer only: no reset, no bus re-init
+    oledOk = true;
+    oledInit();
+  }
   for (uint8_t p : {LED_PUB, LED_PUB2, LED_TEST, LED_ALARM}) digitalWrite(p, HIGH);   // lamp test
   if (oledOk) {
     oled.clearDisplay(); oled.setTextColor(SSD1306_WHITE); oled.setTextSize(2); oled.setCursor(0, 8); oled.print("MOTOR-01");
     oled.setTextSize(1); oled.setCursor(0, 32); oled.print("live rig S4"); oled.setCursor(0, 44); oled.print("lamp test: 3 LEDs on");
-    oled.display();
+    oledFlush();
   }
   delay(1000);
   for (uint8_t p : {LED_PUB, LED_PUB2, LED_TEST, LED_ALARM}) digitalWrite(p, LOW);
@@ -251,6 +275,48 @@ void loop() {
       }
       else if (cmd == "stop") { lastKeepAlive = now; motorStop("stop command"); }
       else if (cmd == "pub") pubBlinkUntil = now + 150;
+      else if (cmd == "oledtest") {
+        // Does the panel switch itself off once it starts drawing current? A weak VDD/GND contact makes the
+        // controller reset (display off) as the charge pump loads it; the effect grows with the number of lit pixels.
+        // Status byte bit 6 (64) set = display off.
+        oledHold = true;
+        oledInit(); oledCmd(0x81); oledCmd(0x01);                     // minimum contrast
+        oled.clearDisplay(); oled.setTextColor(SSD1306_WHITE); oled.setTextSize(1); oled.setCursor(0, 0); oled.print("LOW POWER TEST");
+        oledFlush();
+        int a0 = oledStatus(); delay(1000); int a1 = oledStatus(); delay(2000); int a2 = oledStatus();
+        oledCmd(0x81); oledCmd(0xCF); oledCmd(0xA5);                   // full contrast, every pixel on
+        int b0 = oledStatus(); delay(1000); int b1 = oledStatus(); delay(2000); int b2 = oledStatus();
+        oledCmd(0xA4);
+        say("oledtest dim text: status %d, %d, %d | all white: %d, %d, %d (64 = off; -1 = no answer)", a0, a1, a2, b0, b1, b2);
+        oledInit(); oledHold = false;
+      }
+      else if (cmd == "oledwhite" || cmd == "oledram") {
+        // 0x8D 0x14 charge pump on, 0xAF display on, then 0xA5 = every pixel on regardless of RAM (or 0xA4 = back to RAM)
+        const uint8_t seq[] = {0x8D, 0x14, 0xAF, (uint8_t)(cmd == "oledwhite" ? 0xA5 : 0xA4)};
+        uint8_t okn = 0;
+        for (uint8_t c : seq) { Wire.beginTransmission(0x3C); Wire.write(0x00); Wire.write(c); okn += Wire.endTransmission() == 0; }
+        Wire.requestFrom((uint16_t)0x3C, (size_t)1);
+        int st = Wire.available() ? Wire.read() : -1;
+        say("%s: %u of 4 commands acknowledged, status byte %d (%s)", cmd.c_str(), okn, st, st < 0 ? "no answer" : (st & 0x40) ? "display OFF" : "display ON");
+      }
+      else if (cmd == "diag") {
+        // (diag continues below; "oledwhite" lights every pixel to test the panel itself)
+        // An LED + resistor to GND pulls a pin low against the weak internal pull-up (~45 k); an open pin or an LED
+        // fitted backwards does not. Read each LED pin with pull-up and pull-down, then put it back as an output.
+        const uint8_t pins[4] = {LED_PUB, LED_PUB2, LED_TEST, LED_ALARM};
+        const char *names[4] = {"green D4", "onboard D2", "blue RX2", "red TX2"};
+        for (int i = 0; i < 4; i++) {
+          pinMode(pins[i], INPUT_PULLUP); delay(5); int u = digitalRead(pins[i]);
+          pinMode(pins[i], INPUT_PULLDOWN); delay(5); int d = digitalRead(pins[i]);
+          pinMode(pins[i], OUTPUT); digitalWrite(pins[i], LOW);
+          say("led %s: pull-up %c pull-down %c -> %s", names[i], u ? 'H' : 'L', d ? 'H' : 'L',
+              !u ? "LED (or something) to GND seen" : d ? "held HIGH: wired to 3.3 V?" : "nothing seen: open, wrong column, or LED backwards");
+        }
+        // SSD1306 status byte: bit 6 set = display OFF
+        Wire.requestFrom((uint16_t)0x3C, (size_t)1);
+        int st = Wire.available() ? Wire.read() : -1;
+        say("oled status byte %d -> %s", st, st < 0 ? "no answer" : (st & 0x40) ? "display is OFF" : "display is ON");
+      }
       else if (cmd.startsWith("led ") && cmd.length() >= 7) {
         bool on = cmd[6] == '1';
         if (cmd[4] == 't') ledTest = on; else if (cmd[4] == 'a') ledAlarm = on;

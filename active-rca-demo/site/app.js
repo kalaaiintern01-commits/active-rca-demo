@@ -519,8 +519,9 @@
     if (s.online === false) { link("chipNode", false, "Node offline"); return; }
     nodeSeen = Date.now();
     if (s.motor === "stopped") { link("chipNode", "wait", "Node · motor stopped"); hint(s.board || "Motor stopped after the diagnosis. Press Reset / restart motor to run it again.", "ok"); }
+    else if (s.motor === "learning") hint("Learning what normal looks like on the rig today (about 3 minutes, all three speeds). Keep the motor healthy until monitoring starts.");
     else if (s.motor === "warming") hint(`Motor warming up: ${s.warm_left_s ?? "?"} s before monitoring starts.`);
-    else if (s.motor === "running" && /stopped|warming/.test($("cmdHint").textContent)) hint("Motor running. The live motor stops by itself when a diagnosis is complete.");
+    else if (s.motor === "running" && /stopped|warming|Learning/.test($("cmdHint").textContent)) hint("Motor running. The live motor stops by itself when a diagnosis is complete.");
     if (s.ack?.id) $("kvAck").textContent = `${s.ack.id} · ${s.ack.ok ? "ok" : "rejected"}`;
     if (s.rssi != null) $("kvRssi").textContent = `${s.rssi} dBm`;
     if (s.uptime_s != null) $("kvUp").textContent = upText(s.uptime_s);
