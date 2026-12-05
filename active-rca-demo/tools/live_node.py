@@ -11,7 +11,9 @@ Self-commissioning: on a fresh start the motor warms up for --warmup s at the ba
 (retained, topic .../baseline). The bridge uses it in place of the recorded baseline, so re-taping a sensor or
 nudging the shaft magnet does not cause false alarms. Start the node with the motor HEALTHY: whatever is on the
 rig while it learns becomes normal. A Reset after a diagnosis restarts the motor without re-learning, so a fault
-applied while it was stopped is still caught.
+applied while it was stopped is still caught. "Skip learning" on the dashboard (ctl skip_learn) ends the warm-up
+and learning at once and keeps the normal learned last time (still retained on the broker), or the recorded one
+if the rig has never learned.
 
 The ESP32 runs firmware/s4rec: it reads the sensors and drives the motor; this script cuts the USB stream
 into windows, computes the 18 features with common/pdmfeat.py (the same maths as training) and talks MQTT.
@@ -69,6 +71,10 @@ SHORT = {"healthy": "HEALTHY", "unbalance": "UNBALANCE", "mechanical_rub": "FRIC
          "sensor_mounting": "SENSOR", "unknown": "UNKNOWN"}
 
 
+class SkipLearn(Exception):
+    """raised inside the learning loops when the dashboard asks to skip learning"""
+
+
 class LiveNode:
     def __init__(self, a, cfg):
         self.a, self.cfg, self.s = a, cfg, MAN["sources"][SRC]
@@ -84,6 +90,8 @@ class LiveNode:
         self.fs_track: list = []
         self.skip_until = 0.0
         self.board_msg = ""
+        self.skip_learn = False
+        self.normal_from = None     # learned_at of the normal retained on the broker, if any
 
         print(f"[board] connecting on {a.port} ...")
         self.link = Link(a.port)
@@ -107,7 +115,7 @@ class LiveNode:
             c.tls_set()
         c.will_set(f"{self.root}/status", json.dumps({"online": False, "device_id": cfg["device_id"]}), 1, True)
         c.on_connect = lambda cl, u, f, r, p: (
-            [cl.subscribe(f"{self.root}/{leaf}", 1) for leaf in ("cmd", "rca", "alert", "ctl")], self.status(),
+            [cl.subscribe(f"{self.root}/{leaf}", 1) for leaf in ("cmd", "rca", "alert", "ctl", "baseline")], self.status(),
             print(f"[mqtt] connected to {b['host']} root={self.root}"))
         c.on_message = self.on_message
         c.connect(b["host"], b["port"], 30)
@@ -143,6 +151,12 @@ class LiveNode:
             self.pend.put(("alert", d.get("state")))
         elif leaf == "ctl" and d.get("cmd") == "reset":
             self.pend.put(("restart",))
+        elif leaf == "ctl" and d.get("cmd") == "skip_learn":
+            if self.motor == "learning":
+                self.skip_learn = True
+        elif leaf == "baseline" and d.get("src") == SRC:
+            self.normal_from = d.get("learned_at")
+            self.status()
 
     # ------------------------------------------------------------------ commands (same rules as the replay node)
     def on_cmd(self, payload):
@@ -189,6 +203,7 @@ class LiveNode:
             "online": online, "device_id": self.cfg["device_id"], "fw": "live-rig s4rec", "src": SRC,
             "op": self.op, "base_op": self.base_op, "scn": self.epoch, "motor": self.motor,
             "warm_left_s": max(0, int(self.skip_until - time.time())) if self.motor == "warming" else None,
+            "normal_from": self.normal_from,
             "test": ({"id": self.test["id"], "op": self.test["op"], "hold": self.test["hold"], "done": self.test["done"]}
                      if self.test else None),
             "supply_v": round(a[5] / 1000, 2) if a else None, "board": self.board_msg or None,
@@ -287,6 +302,8 @@ class LiveNode:
             self.board_msg = why
             self.status(online=False)
             raise SystemExit(why)
+        if self.skip_learn:
+            raise SkipLearn
         if len(self.fs_track) > 20:
             (ta, ia), (tb, ib) = self.fs_track[-min(len(self.fs_track), 200)], self.fs_track[-1]
             if tb > ta:
@@ -314,8 +331,19 @@ class LiveNode:
         return feats
 
     def commission(self):
-        self.motor = "learning"
+        self.motor, self.skip_learn = "learning", False
         self.status()
+        try:
+            self.learn()
+        except SkipLearn:
+            used = f"the normal learned at {self.normal_from}" if self.normal_from else "the recorded normal"
+            print(f"[learn] skipped from the dashboard: monitoring with {used}")
+            self.skip_learn = False
+            self.op = self.base_op
+            self.drive(self.op)
+            self.motor = "warming"      # just the settle time after the drive change, then monitoring
+
+    def learn(self):
         t_end = time.time() + self.a.warmup
         print(f"[learn] warming up {self.a.warmup:.0f} s at {self.base_op}, then learning normal at every drive level")
         last = 0.0
