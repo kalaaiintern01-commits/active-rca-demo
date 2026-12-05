@@ -13,7 +13,8 @@ nudging the shaft magnet does not cause false alarms. Start the node with the mo
 rig while it learns becomes normal. A Reset after a diagnosis restarts the motor without re-learning, so a fault
 applied while it was stopped is still caught. "Skip learning" on the dashboard (ctl skip_learn) ends the warm-up
 and learning at once and keeps the normal learned last time (still retained on the broker), or the recorded one
-if the rig has never learned.
+if the rig has never learned. "Re-learn normal" (ctl reset with relearn) learns again on the warm motor: use it after
+removing a fault, because the rig never goes back to exactly how it sat before and that residue can raise an alarm.
 
 The ESP32 runs firmware/s4rec: it reads the sensors and drives the motor; this script cuts the USB stream
 into windows, computes the 18 features with common/pdmfeat.py (the same maths as training) and talks MQTT.
@@ -150,7 +151,7 @@ class LiveNode:
         elif leaf == "alert" and not m.retain:      # a retained alert is left over from an earlier session
             self.pend.put(("alert", d.get("state")))
         elif leaf == "ctl" and d.get("cmd") == "reset":
-            self.pend.put(("restart",))
+            self.pend.put(("relearn",) if d.get("relearn") else ("restart",))
         elif leaf == "ctl" and d.get("cmd") == "skip_learn":
             if self.motor == "learning":
                 self.skip_learn = True
@@ -251,6 +252,16 @@ class LiveNode:
                 self.motor = "warming"
                 self.skip_until = time.time() + SETTLE_S + RESTART_WARM_S
                 print(f"[motor] restarted at {self.op} (new scenario #{self.epoch})")
+            elif p[0] == "relearn" and self.motor in ("stopped", "running", "warming"):
+                was_running = self.motor != "stopped"
+                self.epoch += 1
+                self.board_msg = ""
+                self.test = None
+                self.link.cmd("led a 0"); self.link.cmd("led t 0")
+                self.op = self.base_op
+                self.drive(self.op)
+                print(f"[learn] re-learning normal on request (new scenario #{self.epoch})")
+                self.commission(warmup=RESTART_WARM_S if was_running else max(RESTART_WARM_S, self.a.warmup / 2))
             elif p[0] == "alert" and self.motor == "running":
                 st = p[1]
                 if st == "diagnosing":
@@ -330,11 +341,11 @@ class LiveNode:
             feats.append(f)
         return feats
 
-    def commission(self):
+    def commission(self, warmup=None):
         self.motor, self.skip_learn = "learning", False
         self.status()
         try:
-            self.learn()
+            self.learn(self.a.warmup if warmup is None else warmup)
         except SkipLearn:
             used = f"the normal learned at {self.normal_from}" if self.normal_from else "the recorded normal"
             print(f"[learn] skipped from the dashboard: monitoring with {used}")
@@ -343,9 +354,9 @@ class LiveNode:
             self.drive(self.op)
             self.motor = "warming"      # just the settle time after the drive change, then monitoring
 
-    def learn(self):
-        t_end = time.time() + self.a.warmup
-        print(f"[learn] warming up {self.a.warmup:.0f} s at {self.base_op}, then learning normal at every drive level")
+    def learn(self, warmup):
+        t_end = time.time() + warmup
+        print(f"[learn] warming up {warmup:.0f} s at {self.base_op}, then learning normal at every drive level")
         last = 0.0
         while time.time() < t_end:
             self.step()
@@ -365,6 +376,13 @@ class LiveNode:
             r, c = ops[op].get("rms", {}), ops[op].get("cur_rms", {})
             print(f"[learn] {op}: {len(feats)} windows  rms {r.get('mu', 0):.2f} m/s2  current {c.get('mu', 0):.3f} A  "
                   f"rpm {ops[op].get('rpm', {}).get('mu', 0):.0f}")
+        empty = [op for op, v in ops.items() if len(v) < len(BASE_FEATS) // 2]
+        if empty:      # never replace a good normal with a broken one
+            print(f"[learn] too few good windows at {empty}: keeping the previous normal")
+            self.op = self.base_op
+            self.drive(self.op)
+            self.motor = "warming"
+            return
         doc = {"schema": "pdm.baseline.v1", "src": SRC, "device_id": self.cfg["device_id"],
                "learned_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
                "windows": {op: (v.get("rms") or {}).get("n", 0) for op, v in ops.items()}, "ops": ops}

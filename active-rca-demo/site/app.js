@@ -245,6 +245,11 @@
   }
   $("btnDiagnose").onclick = () => { if (send("ctl", { cmd: "diagnose" })) hint("Diagnosis requested."); };
   $("btnReset").onclick = () => { if (send("ctl", { cmd: "reset" })) hint("Reset requested. A stopped live motor starts again."); };
+  $("btnRelearn").onclick = () => {
+    if (!send("ctl", { cmd: "reset", relearn: true })) return;
+    $("btnRelearn").hidden = true;
+    hint("Re-learning normal: keep the motor healthy for about 2.5 minutes. Use this after removing a fault.");
+  };
   $("btnSkipLearn").onclick = () => {
     if (!send("ctl", { cmd: "skip_learn" })) return;
     $("btnSkipLearn").disabled = true;
@@ -521,8 +526,9 @@
   }
 
   function onStatus(s) {
-    if (s.online === false) { link("chipNode", false, "Node offline"); $("btnSkipLearn").hidden = true; return; }
+    if (s.online === false) { link("chipNode", false, "Node offline"); $("btnSkipLearn").hidden = $("btnRelearn").hidden = true; return; }
     nodeSeen = Date.now();
+    $("btnRelearn").hidden = REPLAY || !["stopped", "running"].includes(s.motor);
     const skip = $("btnSkipLearn");
     skip.hidden = REPLAY || s.motor !== "learning";
     if (skip.hidden) skip.disabled = false;
@@ -534,7 +540,7 @@
     if (s.motor === "stopped") { link("chipNode", "wait", "Node · motor stopped"); hint(s.board || "Motor stopped after the diagnosis. Press Reset / restart motor to run it again.", "ok"); }
     else if (s.motor === "learning") { if (!$("btnSkipLearn").disabled) hint("Learning what normal looks like on the rig today (about 3 minutes, all three speeds). Keep the motor healthy until monitoring starts, or press Skip learning to reuse the last normal."); }
     else if (s.motor === "warming") hint(`Motor warming up: ${s.warm_left_s ?? "?"} s before monitoring starts.`);
-    else if (s.motor === "running" && /stopped|warming|Learning|Skipping/.test($("cmdHint").textContent)) hint("Motor running. The live motor stops by itself when a diagnosis is complete.");
+    else if (s.motor === "running" && /stopped|warming|Learning|Skipping|Re-learning/.test($("cmdHint").textContent)) hint("Motor running. The live motor stops by itself when a diagnosis is complete.");
     if (s.ack?.id) $("kvAck").textContent = `${s.ack.id} · ${s.ack.ok ? "ok" : "rejected"}`;
     if (s.rssi != null) $("kvRssi").textContent = `${s.rssi} dBm`;
     if (s.uptime_s != null) $("kvUp").textContent = upText(s.uptime_s);

@@ -29,7 +29,12 @@ NOTES = {
            "Physics of the faults this rig can show: unbalance (extra mass on the shaft) raises 1x and b1 and grows steeply with speed - often invisible at D30, strong at D80 - with current and speed unchanged. "
            "Mechanical rub / friction raises current (about +30-40 %) and lowers speed (about -5-8 %) at the same drive level, while 1x falls. "
            "A loose mount (base on a soft support) raises 1x, b1 and b2 at D30 and D55 and is absorbed at D80, where vibration can even fall below normal; current and speed unchanged. "
-           "A speed test separates unbalance (worse at higher speed) from a loose mount (worse at lower speed)."],
+           "A speed test separates unbalance (worse at higher speed) from a loose mount (worse at lower speed).",
+           "Handling the rig between demos (removing a fault, re-seating the base, touching the shaft magnet) can leave 1x, b1 and 2x at D55 "
+           "up to about 2.5 times the learned normal on a HEALTHY motor, while rms, b2, current and speed stay normal. That residue looks normal "
+           "at D80 too, exactly like a loose mount does, so a D80 test cannot tell them apart. When only 1x, b1 or 2x are up at D55 and rms and b2 "
+           "are within about 10 % of normal, run D30 before naming a loose mount: a loose mount raises rms (about 1.28 times) and b2 (about 1.74 times) "
+           "at D30; if rms and b2 at D30 stay near normal, the motor is healthy and the alarm came from the rig being handled."],
 }
 
 
